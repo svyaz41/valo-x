@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VALO-X | Premium Loader</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+  import { getFirestore, doc, getDoc, setDoc, collection, getDocs, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+ const firebaseConfig = {
+  apiKey: "AIzaSyBQQYFMvY4_NSf47NkGiKMBk04e1-a7ftM",
+  authDomain: "valo-x.firebaseapp.com",
+  projectId: "valo-x",
+  storageBucket: "valo-x.firebasestorage.app",
+  messagingSenderId: "825739638837",
+  appId: "1:825739638837:web:ea2b2efb536d8110e2197c"
+};
+
+  let app, auth, db;
+  try {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+    window._fbAuth = auth;
+    window._fbDb = db;
+    window._fbFns = { signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, doc, getDoc, setDoc, collection, getDocs, deleteDoc, updateDoc };
+    window._firebaseReady = true;
+  } catch(e) {
+    window._firebaseReady = false;
+  }
+
+  if(window._firebaseReady) {
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        window._currentUser = user;
+        window._isGuest = false;
+        const isAdmin = user.email === 'admin@valo.tr';
+        window._isAdmin = isAdmin;
+        showDashboard(user, isAdmin);
+        if(isAdmin) { await loadAdminData(); }
+        else { await loadUserData(user); }
+      } else if(!window._guestMode) {
+        showAuth();
+      }
+    });
+  }
+
+  async function loadUserData(user) {
+    try {
+      const userDoc = await getDoc(doc(db, "users", user.uid));
+      if (userDoc.exists()) {
+        const d = userDoc.data();
+        document.getElementById('user-key').textContent = d.licenseKey || 'N/A';
+        document.getElementById('user-expiry').textContent = d.expiry || 'N/A';
+        document.getElementById('user-hwid').textContent = d.hwid || 'Kayitli Degil';
+        const badge = document.getElementById('status-badge');
+        badge.textContent = d.status === 'active' ? 'AKTIF' : 'PASIF';
+        badge.className = 'status-badge ' + (d.status === 'active' ? 'active' : 'inactive');
+      }
+    } catch(e) { console.log(e); }
+  }
+  window._loadUserData = loadUserData;
+
+  async function loadAdminData() {
+    try {
+      const snap = await getDocs(collection(db, "users"));
+      const users = [];
+      snap.forEach(d => users.push({ id: d.id, ...d.data() }));
+      window._adminUsers = users;
+      renderAdminUsers(users);
+      document.getElementById('stat-total').textContent = users.length;
+      document.getElementById('stat-active').textContent = users.filter(u=>u.status==='active').length;
+      document.getElementById('stat-inactive').textContent = users.filter(u=>u.status!=='active').length;
+    } catch(e) {
+      document.getElementById('admin-users-table').innerHTML = '<tr><td colspan="6" style="color:var(--muted);font-family:Share Tech Mono,monospace;font-size:0.75rem;padding:20px;text-align:center;">// Firebase baglantiyi yapilandirin</td></tr>';
+    }
+  }
+  window._loadAdminData = loadAdminData;
+
+  function renderAdminUsers(users) {
+    const tbody = document.getElementById('admin-users-table');
+    if(!users.length) {
+      tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);font-family:Share Tech Mono,monospace;font-size:0.75rem;padding:20px;text-align:center;">// Kayitli kullanici yok</td></tr>';
+      return;
+    }
+    tbody.innerHTML = users.map(u => `
+      <tr class="table-row" data-uid="${u.id}">
+        <td>${u.email||'—'}</td>
+        <td><span class="mono">${u.licenseKey||'—'}</span></td>
+        <td>${u.expiry||'—'}</td>
+        <td><span class="status-badge mini ${u.status==='active'?'active':'inactive'}">${u.status==='active'?'AKTIF':'PASIF'}</span></td>
+        <td>${u.hwid||'—'}</td>
+        <td>
+          <button class="tbl-btn green" onclick="adminActivate('${u.id}')">AKTIF</button>
+          <button class="tbl-btn red" onclick="adminDeactivate('${u.id}')">PASIF</button>
+          <button class="tbl-btn yellow" onclick="adminEditUser('${u.id}')">DUZENLE</button>
+          <button class="tbl-btn red" onclick="adminDeleteUser('${u.id}')">SIL</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+  window._renderAdminUsers = renderAdminUsers;
+
+  window.adminActivate = async (uid) => {
+    try { await updateDoc(doc(db,"users",uid),{status:'active'}); showNotif('Kullanici aktiflestirildi','success'); await loadAdminData(); }
+    catch(e) { showNotif('Hata: '+e.message,'error'); }
+  };
+  window.adminDeactivate = async (uid) => {
+    try { await updateDoc(doc(db,"users",uid),{status:'inactive'}); showNotif('Kullanici pasiflestirildi','success'); await loadAdminData(); }
+    catch(e) { showNotif('Hata: '+e.message,'error'); }
+  };
+  window.adminDeleteUser = async (uid) => {
+    if(!confirm('Bu kullaniciyi silmek istediginizden emin misiniz?')) return;
+    try { await deleteDoc(doc(db,"users",uid)); showNotif('Kullanici silindi','success'); await loadAdminData(); }
+    catch(e) { showNotif('Hata: '+e.message,'error'); }
+  };
+  window.adminEditUser = (uid) => {
+    const users = window._adminUsers||[];
+    const u = users.find(x=>x.id===uid); if(!u) return;
+    document.getElementById('edit-uid').value=uid;
+    document.getElementById('edit-key').value=u.licenseKey||'';
+    document.getElementById('edit-expiry').value=u.expiry||'';
+    document.getElementById('edit-hwid').value=u.hwid||'';
+    document.getElementById('edit-status').value=u.status||'inactive';
+    document.getElementById('edit-modal').classList.add('show');
+  };
+  window.saveEditUser = async () => {
+    const uid = document.getElementById('edit-uid').value;
+    const data = {
+      licenseKey:document.getElementById('edit-key').value,
+      expiry:document.getElementById('edit-expiry').value,
+      hwid:document.getElementById('edit-hwid').value,
+      status:document.getElementById('edit-status').value,
+    };
+    try {
+      await updateDoc(doc(db,"users",uid),data);
+      showNotif('Kullanici guncellendi','success');
+      document.getElementById('edit-modal').classList.remove('show');
+      await loadAdminData();
+    } catch(e) { showNotif('Hata: '+e.message,'error'); }
+  };
+</script>
+
+<style>
+  :root {
+    --black:#030303; --deep:#0a0a0a; --card:#0d0d0d; --card2:#111;
+    --border:#1c1c1c; --red:#ff2a2a; --red-dark:#8b0000;
+    --red-glow:rgba(255,42,42,0.3); --green:#00ff41; --green-dark:#007a1f;
+    --green-glow:rgba(0,255,65,0.25); --yellow:#ffa500;
+    --text:#e0e0e0; --muted:#4a4a4a; --scanline:rgba(0,255,65,0.025);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{background:var(--black);color:var(--text);font-family:'Rajdhani',sans-serif;min-height:100vh;overflow-x:hidden;}
+  body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 2px,var(--scanline) 2px,var(--scanline) 4px);pointer-events:none;z-index:9999;animation:scanMove 10s linear infinite;}
+  @keyframes scanMove{from{background-position:0 0}to{background-position:0 120px}}
+  .hidden{display:none!important;}
+
+  .grid-bg{position:fixed;inset:0;z-index:0;background-image:linear-gradient(rgba(0,255,65,0.035) 1px,transparent 1px),linear-gradient(90deg,rgba(0,255,65,0.035) 1px,transparent 1px);background-size:44px 44px;animation:gridPulse 5s ease-in-out infinite;}
+  @keyframes gridPulse{0%,100%{opacity:0.4}50%{opacity:0.9}}
+  .corner-tl,.corner-tr,.corner-bl,.corner-br{position:fixed;width:60px;height:60px;z-index:100;}
+  .corner-tl{top:0;left:0;border-top:2px solid var(--green);border-left:2px solid var(--green);}
+  .corner-tr{top:0;right:0;border-top:2px solid var(--red);border-right:2px solid var(--red);}
+  .corner-bl{bottom:0;left:0;border-bottom:2px solid var(--red);border-left:2px solid var(--red);}
+  .corner-br{bottom:0;right:0;border-bottom:2px solid var(--green);border-right:2px solid var(--green);}
+
+  header{position:relative;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:18px 44px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,rgba(0,255,65,0.04),transparent);}
+  .logo{font-family:'Orbitron',monospace;font-size:1.8rem;font-weight:900;letter-spacing:4px;color:var(--green);text-shadow:0 0 20px var(--green-glow),0 0 40px var(--green-glow);animation:logoPulse 3s ease-in-out infinite;}
+  .logo span{color:var(--red);text-shadow:0 0 20px var(--red-glow);}
+  @keyframes logoPulse{0%,100%{text-shadow:0 0 20px var(--green-glow),0 0 40px var(--green-glow)}50%{text-shadow:0 0 30px var(--green),0 0 60px var(--green-glow)}}
+  .header-center{display:flex;align-items:center;gap:8px;font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--green);}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:blink 1s infinite;}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.15}}
+  .nav-right{display:flex;align-items:center;gap:12px;font-family:'Share Tech Mono',monospace;font-size:0.78rem;}
+  .nav-email{color:var(--green);}
+  .nav-badge{font-family:'Orbitron',monospace;font-size:0.6rem;font-weight:700;padding:3px 10px;letter-spacing:2px;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%);}
+  .nav-badge.admin{background:var(--red);color:#fff;}
+  .nav-badge.guest{background:var(--yellow);color:#000;}
+  .nav-badge.user{background:var(--green);color:#000;}
+  .btn-sm{background:transparent;border:1px solid;padding:6px 14px;cursor:pointer;font-family:'Rajdhani',sans-serif;font-weight:600;font-size:0.8rem;letter-spacing:2px;transition:all 0.3s;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%);}
+  .btn-sm.red{border-color:var(--red);color:var(--red);}
+  .btn-sm.red:hover{background:var(--red);color:#000;box-shadow:0 0 20px var(--red-glow);}
+
+  .wrapper{position:relative;z-index:10;max-width:1160px;margin:0 auto;padding:40px 24px;}
+
+  /* AUTH */
+  #auth-section{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:82vh;}
+  .auth-box{width:100%;max-width:440px;background:var(--card);border:1px solid var(--border);clip-path:polygon(20px 0,100% 0,calc(100% - 20px) 100%,0 100%);padding:42px 38px;position:relative;animation:slideUp 0.55s ease;}
+  @keyframes slideUp{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
+  .auth-box::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--green),var(--red),transparent);background-size:200%;animation:borderFlow 3s linear infinite;}
+  @keyframes borderFlow{0%{background-position:-200% 0}100%{background-position:200% 0}}
+  .auth-title{font-family:'Orbitron',monospace;font-size:1.25rem;font-weight:700;letter-spacing:3px;text-align:center;margin-bottom:6px;color:var(--green);}
+  .auth-sub{font-family:'Share Tech Mono',monospace;font-size:0.68rem;text-align:center;color:var(--muted);letter-spacing:2px;margin-bottom:28px;}
+  .tab-row{display:grid;grid-template-columns:1fr 1fr;margin-bottom:26px;border:1px solid var(--border);}
+  .tab-btn{background:transparent;border:none;padding:12px;cursor:pointer;font-family:'Orbitron',monospace;font-size:0.7rem;font-weight:700;letter-spacing:2px;color:var(--muted);transition:all 0.3s;}
+  .tab-btn.active{background:var(--green);color:#000;}
+  .tab-btn:hover:not(.active){color:var(--green);}
+  .input-group{margin-bottom:14px;}
+  .input-label{display:block;font-family:'Share Tech Mono',monospace;font-size:0.68rem;color:var(--muted);letter-spacing:2px;margin-bottom:6px;}
+  .input-field{width:100%;background:#070707;border:1px solid var(--border);color:var(--text);padding:11px 14px;font-family:'Share Tech Mono',monospace;font-size:0.83rem;outline:none;transition:all 0.3s;clip-path:polygon(5px 0,100% 0,calc(100% - 5px) 100%,0 100%);}
+  .input-field:focus{border-color:var(--green);box-shadow:0 0 14px rgba(0,255,65,0.1);}
+  .input-field::placeholder{color:#2a2a2a;}
+  select.input-field{appearance:none;}
+  .btn-primary{width:100%;padding:13px;background:linear-gradient(135deg,var(--green-dark),var(--green));border:none;color:#000;font-family:'Orbitron',monospace;font-weight:700;font-size:0.82rem;letter-spacing:3px;cursor:pointer;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);transition:all 0.3s;position:relative;overflow:hidden;}
+  .btn-primary::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,transparent,rgba(255,255,255,0.12),transparent);transform:translateX(-100%);transition:transform 0.4s;}
+  .btn-primary:hover::before{transform:translateX(100%);}
+  .btn-primary:hover{box-shadow:0 0 28px var(--green-glow);transform:translateY(-1px);}
+  .divider{display:flex;align-items:center;gap:10px;margin:18px 0 14px;}
+  .divider-line{flex:1;height:1px;background:var(--border);}
+  .divider-text{font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--muted);letter-spacing:2px;}
+  .btn-guest{width:100%;padding:12px;background:transparent;border:1px solid var(--yellow);color:var(--yellow);font-family:'Orbitron',monospace;font-weight:700;font-size:0.75rem;letter-spacing:3px;cursor:pointer;clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%);transition:all 0.3s;}
+  .btn-guest:hover{background:var(--yellow);color:#000;box-shadow:0 0 24px rgba(255,165,0,0.35);}
+  .guest-note{font-family:'Share Tech Mono',monospace;font-size:0.62rem;color:var(--muted);text-align:center;margin-top:8px;letter-spacing:1px;}
+  .auth-error{margin-top:12px;padding:9px 12px;background:rgba(255,42,42,0.08);border-left:3px solid var(--red);font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--red);display:none;}
+
+  /* SECTION HEADER */
+  .section-header{display:flex;align-items:center;gap:14px;margin-bottom:24px;}
+  .section-title{font-family:'Orbitron',monospace;font-size:1.2rem;font-weight:900;letter-spacing:4px;background:linear-gradient(90deg,var(--green),var(--red));-webkit-background-clip:text;-webkit-text-fill-color:transparent;white-space:nowrap;}
+  .section-line{flex:1;height:1px;background:linear-gradient(90deg,var(--green),transparent);}
+
+  /* BANNERS */
+  .guest-banner{background:rgba(255,165,0,0.07);border:1px solid rgba(255,165,0,0.3);border-left:3px solid var(--yellow);padding:13px 18px;margin-bottom:26px;display:flex;align-items:center;justify-content:space-between;font-family:'Share Tech Mono',monospace;font-size:0.73rem;color:var(--yellow);gap:14px;}
+  .guest-banner span{flex:1;}
+  .admin-banner{background:rgba(255,42,42,0.06);border:1px solid rgba(255,42,42,0.25);border-left:3px solid var(--red);padding:13px 18px;margin-bottom:26px;display:flex;align-items:center;justify-content:space-between;font-family:'Share Tech Mono',monospace;font-size:0.73rem;color:var(--red);gap:14px;}
+
+  /* USER CARD */
+  .user-card{background:var(--card);border:1px solid var(--border);padding:22px 26px;margin-bottom:28px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:20px;position:relative;}
+  .user-card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--green),var(--red));}
+  .info-key{font-family:'Share Tech Mono',monospace;font-size:0.63rem;color:var(--muted);letter-spacing:2px;margin-bottom:5px;}
+  .info-val{font-family:'Share Tech Mono',monospace;font-size:0.88rem;color:var(--green);}
+  .status-badge{display:inline-block;padding:4px 12px;font-family:'Orbitron',monospace;font-size:0.68rem;font-weight:700;letter-spacing:2px;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%);}
+  .status-badge.active{background:var(--green);color:#000;}
+  .status-badge.inactive{background:var(--red);color:#fff;}
+  .status-badge.mini{font-size:0.6rem;padding:2px 9px;}
+  .status-badge.guest-badge{background:var(--yellow);color:#000;}
+
+  /* STATUS GRID */
+  .status-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:12px;margin-bottom:32px;}
+  .status-item{background:var(--card);border:1px solid var(--border);padding:15px;display:flex;align-items:center;gap:12px;}
+  .status-icon{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+  .s-green{background:var(--green);box-shadow:0 0 10px var(--green);}
+  .s-red{background:var(--red);box-shadow:0 0 10px var(--red);}
+  .s-yellow{background:var(--yellow);box-shadow:0 0 10px rgba(255,165,0,0.5);}
+  .status-name{font-family:'Share Tech Mono',monospace;font-size:0.63rem;color:var(--muted);letter-spacing:1px;}
+  .status-val{font-family:'Rajdhani',sans-serif;font-weight:600;font-size:0.88rem;}
+
+  /* CHEATS GRID */
+  .cheats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-bottom:32px;}
+  .cheat-card{background:var(--card);border:1px solid var(--border);padding:22px;position:relative;overflow:hidden;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));transition:all 0.3s;}
+  .cheat-card:hover{border-color:var(--green);box-shadow:0 0 28px rgba(0,255,65,0.08);}
+  .cheat-card::after{content:'';position:absolute;top:0;left:0;width:3px;height:100%;background:linear-gradient(180deg,var(--green),var(--red));}
+  .cheat-card.locked-card{opacity:0.55;}
+  .cheat-card.locked-card:hover{border-color:var(--red);}
+  .cheat-card.guest-locked{position:relative;}
+  .cheat-card.guest-locked::before{content:'// PREMIUM UYELIK GEREKLI';position:absolute;inset:0;z-index:5;background:rgba(3,3,3,0.87);display:flex;align-items:center;justify-content:center;font-family:'Orbitron',monospace;font-size:0.75rem;color:var(--yellow);letter-spacing:2px;}
+  .cheat-name{font-family:'Orbitron',monospace;font-size:0.95rem;font-weight:700;letter-spacing:2px;color:var(--green);margin-bottom:8px;}
+  .cheat-desc{font-size:0.84rem;color:var(--muted);line-height:1.6;margin-bottom:14px;}
+  .cheat-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}
+  .tag{font-family:'Share Tech Mono',monospace;font-size:0.63rem;padding:3px 9px;border:1px solid;letter-spacing:1px;}
+  .tag-green{border-color:var(--green);color:var(--green);}
+  .tag-red{border-color:var(--red);color:var(--red);}
+  .tag-yellow{border-color:var(--yellow);color:var(--yellow);}
+  .cheat-footer{display:flex;justify-content:space-between;align-items:center;}
+  .cheat-version{font-family:'Share Tech Mono',monospace;font-size:0.68rem;color:var(--muted);}
+  .btn-inject{background:transparent;border:1px solid var(--green);color:var(--green);padding:7px 18px;cursor:pointer;font-family:'Orbitron',monospace;font-weight:700;font-size:0.68rem;letter-spacing:2px;transition:all 0.3s;clip-path:polygon(5px 0,100% 0,calc(100% - 5px) 100%,0 100%);}
+  .btn-inject:hover{background:var(--green);color:#000;box-shadow:0 0 18px var(--green-glow);}
+  .btn-inject.locked{border-color:var(--red);color:var(--red);cursor:not-allowed;}
+  .btn-inject.locked:hover{background:var(--red);color:#fff;box-shadow:0 0 18px var(--red-glow);}
+
+  /* ADMIN */
+  #admin-section{animation:fadeIn 0.5s ease;}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .admin-tabs{display:flex;gap:0;margin-bottom:28px;border:1px solid var(--border);width:fit-content;flex-wrap:wrap;}
+  .admin-tab{background:transparent;border:none;border-right:1px solid var(--border);padding:12px 22px;cursor:pointer;font-family:'Orbitron',monospace;font-size:0.7rem;font-weight:700;letter-spacing:2px;color:var(--muted);transition:all 0.3s;}
+  .admin-tab:last-child{border-right:none;}
+  .admin-tab.active{background:var(--red);color:#fff;}
+  .admin-tab:hover:not(.active){color:var(--red);}
+  .admin-pane{display:none;}
+  .admin-pane.active{display:block;animation:fadeIn 0.3s ease;}
+
+  /* STATS ROW */
+  .stats-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:14px;margin-bottom:28px;}
+  .stat-card{background:var(--card2);border:1px solid var(--border);padding:18px 20px;position:relative;overflow:hidden;}
+  .stat-card::before{content:'';position:absolute;bottom:0;left:0;right:0;height:2px;}
+  .stat-card.c-green::before{background:var(--green);}
+  .stat-card.c-red::before{background:var(--red);}
+  .stat-card.c-yellow::before{background:var(--yellow);}
+  .stat-label{font-family:'Share Tech Mono',monospace;font-size:0.63rem;color:var(--muted);letter-spacing:2px;margin-bottom:8px;}
+  .stat-val{font-family:'Orbitron',monospace;font-size:1.8rem;font-weight:900;}
+  .stat-val.green{color:var(--green);text-shadow:0 0 20px var(--green-glow);}
+  .stat-val.red{color:var(--red);text-shadow:0 0 20px var(--red-glow);}
+  .stat-val.yellow{color:var(--yellow);}
+
+  /* TABLE */
+  .table-wrap{background:var(--card);border:1px solid var(--border);overflow-x:auto;margin-bottom:24px;}
+  .data-table{width:100%;border-collapse:collapse;}
+  .data-table thead tr{background:#0a0a0a;border-bottom:2px solid var(--border);}
+  .data-table th{font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--muted);letter-spacing:2px;padding:14px 16px;text-align:left;white-space:nowrap;}
+  .data-table td{font-family:'Share Tech Mono',monospace;font-size:0.73rem;padding:12px 16px;border-bottom:1px solid var(--border);color:var(--text);vertical-align:middle;}
+  .table-row:hover{background:rgba(0,255,65,0.02);}
+  .mono{color:var(--green);}
+  .tbl-btn{background:transparent;border:1px solid;padding:4px 10px;cursor:pointer;font-family:'Share Tech Mono',monospace;font-size:0.6rem;letter-spacing:1px;transition:all 0.25s;margin-right:4px;margin-bottom:2px;clip-path:polygon(3px 0,100% 0,calc(100% - 3px) 100%,0 100%);}
+  .tbl-btn.green{border-color:var(--green);color:var(--green);}
+  .tbl-btn.green:hover{background:var(--green);color:#000;}
+  .tbl-btn.red{border-color:var(--red);color:var(--red);}
+  .tbl-btn.red:hover{background:var(--red);color:#fff;}
+  .tbl-btn.yellow{border-color:var(--yellow);color:var(--yellow);}
+  .tbl-btn.yellow:hover{background:var(--yellow);color:#000;}
+
+  /* ACTION CARDS */
+  .action-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-bottom:24px;}
+  .action-card{background:var(--card2);border:1px solid var(--border);padding:22px;position:relative;}
+  .action-card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--red),transparent);}
+  .action-title{font-family:'Orbitron',monospace;font-size:0.85rem;font-weight:700;letter-spacing:2px;color:var(--red);margin-bottom:14px;}
+
+  /* TOGGLE SWITCHES */
+  .cheat-status-list{display:flex;flex-direction:column;gap:10px;}
+  .cheat-status-row{display:flex;align-items:center;justify-content:space-between;background:#0a0a0a;border:1px solid var(--border);padding:10px 14px;}
+  .cheat-status-name{font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--text);}
+  .cheat-status-controls{display:flex;gap:6px;align-items:center;}
+  .toggle-switch{position:relative;width:38px;height:20px;cursor:pointer;}
+  .toggle-switch input{opacity:0;width:0;height:0;}
+  .slider{position:absolute;inset:0;background:#1a1a1a;border:1px solid var(--border);transition:0.3s;}
+  .slider:before{content:'';position:absolute;width:14px;height:14px;left:2px;bottom:2px;background:var(--muted);transition:0.3s;}
+  input:checked+.slider{background:rgba(0,255,65,0.15);border-color:var(--green);}
+  input:checked+.slider:before{transform:translateX(18px);background:var(--green);}
+
+  /* SYS LOG */
+  .sys-log{background:#060606;border:1px solid var(--border);padding:16px;height:200px;overflow-y:auto;font-family:'Share Tech Mono',monospace;font-size:0.7rem;line-height:1.9;}
+  .log-l{color:#2a2a2a;}
+  .log-l.g{color:var(--green);}
+  .log-l.r{color:var(--red);}
+  .log-l.y{color:var(--yellow);}
+
+  /* MODALS */
+  .modal-overlay{display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.88);backdrop-filter:blur(4px);align-items:center;justify-content:center;}
+  .modal-overlay.show{display:flex;}
+  .modal{background:var(--card);border:1px solid var(--green);width:100%;max-width:460px;padding:36px;position:relative;clip-path:polygon(20px 0,100% 0,calc(100% - 20px) 100%,0 100%);animation:modalIn 0.35s ease;}
+  @keyframes modalIn{from{opacity:0;transform:scale(0.9)}to{opacity:1;transform:scale(1)}}
+  .modal::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--green),var(--red),var(--green));background-size:200%;animation:borderFlow 2s linear infinite;}
+  .modal-title{font-family:'Orbitron',monospace;font-size:1.05rem;font-weight:700;letter-spacing:3px;color:var(--green);margin-bottom:5px;}
+  .modal-sub{font-family:'Share Tech Mono',monospace;font-size:0.68rem;color:var(--muted);margin-bottom:22px;}
+  .prog-wrap{background:#0a0a0a;border:1px solid var(--border);height:8px;margin:18px 0;clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);}
+  .prog-bar{height:100%;width:0%;transition:width 0.1s;background:linear-gradient(90deg,var(--green-dark),var(--green));box-shadow:0 0 10px var(--green);}
+  .prog-txt{font-family:'Share Tech Mono',monospace;font-size:0.73rem;color:var(--green);text-align:center;}
+  .modal-log{background:#050505;border:1px solid var(--border);padding:12px;height:115px;overflow-y:auto;font-family:'Share Tech Mono',monospace;font-size:0.68rem;color:#333;line-height:1.9;margin:14px 0;}
+  .ml{color:var(--green);}
+  .ml.e{color:var(--red);}
+  .modal-close{position:absolute;top:14px;right:18px;background:transparent;border:none;color:var(--muted);font-size:1.1rem;cursor:pointer;transition:color 0.3s;font-family:'Orbitron',monospace;}
+  .modal-close:hover{color:var(--red);}
+
+  /* NOTIFICATION */
+  .notif{position:fixed;bottom:28px;right:28px;z-index:9000;background:var(--card);border-left:3px solid var(--green);padding:13px 18px;max-width:300px;font-family:'Share Tech Mono',monospace;font-size:0.75rem;transform:translateX(150%);transition:transform 0.4s ease;clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,0 100%);}
+  .notif.show{transform:translateX(0);}
+  .notif.error{border-color:var(--red);color:var(--red);}
+  .notif.success{color:var(--green);}
+  .notif.warn{border-color:var(--yellow);color:var(--yellow);}
+
+  ::-webkit-scrollbar{width:4px;}
+  ::-webkit-scrollbar-track{background:var(--black);}
+  ::-webkit-scrollbar-thumb{background:var(--green-dark);}
+
+  @media(max-width:600px){
+    header{padding:14px 18px;}
+    .logo{font-size:1.3rem;}
+    .wrapper{padding:22px 14px;}
+    .auth-box{padding:26px 18px;}
+    .header-center{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div class="grid-bg"></div>
+<div class="corner-tl"></div><div class="corner-tr"></div>
+<div class="corner-bl"></div><div class="corner-br"></div>
+
+<!-- ===== HEADER ===== -->
+<header>
+  <div class="logo">VALO<span>-X</span></div>
+  <div class="header-center"><div class="dot"></div><span>SUNUCU AKTIF — v2.4.1</span></div>
+  <div class="nav-right" id="nav-right" style="display:none">
+    <span class="nav-email" id="nav-email">—</span>
+    <span class="nav-badge user" id="nav-badge">USER</span>
+    <button class="btn-sm red" onclick="handleLogout()">CIKIS</button>
+  </div>
+</header>
+
+<div class="wrapper">
+
+<!-- ===== AUTH ===== -->
+<section id="auth-section">
+  <div class="auth-box">
+    <div class="auth-title">GIRIS PANELI</div>
+    <div class="auth-sub">// VALO-X PREMIUM LOADER v2.4.1</div>
+    <div class="tab-row">
+      <button class="tab-btn active" id="tab-login" onclick="switchTab('login')">GIRIS YAP</button>
+      <button class="tab-btn" id="tab-register" onclick="switchTab('register')">KAYIT OL</button>
+    </div>
+
+    <div id="form-login">
+      <div class="input-group">
+        <label class="input-label">// E-POSTA</label>
+        <input class="input-field" type="email" id="login-email" placeholder="kullanici@example.com">
+      </div>
+      <div class="input-group">
+        <label class="input-label">// SIFRE</label>
+        <input class="input-field" type="password" id="login-pass" placeholder="••••••••" onkeydown="if(event.key==='Enter')handleLogin()">
+      </div>
+      <button class="btn-primary" onclick="handleLogin()">SISTEME GIR</button>
+      <div class="divider">
+        <div class="divider-line"></div>
+        <div class="divider-text">VEYA</div>
+        <div class="divider-line"></div>
+      </div>
+      <button class="btn-guest" onclick="handleGuestLogin()">&#9889; MISAFIR OLARAK DEVAM ET</button>
+      <div class="guest-note">// Misafir girisi ile icerik sinirlidir. Kayit olarak tum modulleree erisin.</div>
+    </div>
+
+    <div id="form-register" style="display:none">
+      <div class="input-group">
+        <label class="input-label">// E-POSTA</label>
+        <input class="input-field" type="email" id="reg-email" placeholder="kullanici@example.com">
+      </div>
+      <div class="input-group">
+        <label class="input-label">// SIFRE</label>
+        <input class="input-field" type="password" id="reg-pass" placeholder="En az 6 karakter">
+      </div>
+      <div class="input-group">
+        <label class="input-label">// LISANS ANAHTARI</label>
+        <input class="input-field" type="text" id="reg-key" placeholder="XXXX-XXXX-XXXX-XXXX">
+      </div>
+      <button class="btn-primary" onclick="handleRegister()">HESAP OLUSTUR</button>
+    </div>
+    <div class="auth-error" id="auth-error"></div>
+  </div>
+</section>
+
+<!-- ===== USER DASHBOARD ===== -->
+<section id="dashboard-section" class="hidden">
+
+  <div class="guest-banner hidden" id="guest-banner">
+    <span>&#9888; MISAFIR MODU — Bazi moduller ve ozellikler kisitlidir. Tam erisim icin hesap olusturun.</span>
+    <button class="btn-sm red" onclick="showAuth()">KAYIT OL</button>
+  </div>
+
+  <div class="section-header">
+    <div class="section-title">KULLANICI PANELI</div>
+    <div class="section-line"></div>
+  </div>
+  <div class="user-card">
+    <div><div class="info-key">// KULLANICI</div><div class="info-val" id="user-email">—</div></div>
+    <div><div class="info-key">// LISANS</div><div class="info-val" id="user-key">—</div></div>
+    <div><div class="info-key">// BITIS TARIHI</div><div class="info-val" id="user-expiry">—</div></div>
+    <div><div class="info-key">// HWID</div><div class="info-val" id="user-hwid">—</div></div>
+    <div><div class="info-key">// DURUM</div><span class="status-badge inactive" id="status-badge">PASIF</span></div>
+  </div>
+
+  <div class="section-header">
+    <div class="section-title">SISTEM DURUMU</div>
+    <div class="section-line"></div>
+  </div>
+  <div class="status-grid">
+    <div class="status-item"><div class="status-icon s-green"></div><div><div class="status-name">ANTI-CHEAT BYPASS</div><div class="status-val" style="color:var(--green)">UPDATED</div></div></div>
+    <div class="status-item"><div class="status-icon s-green"></div><div><div class="status-name">VANGUARD</div><div class="status-val" style="color:var(--green)">BYPASSED</div></div></div>
+    <div class="status-item"><div class="status-icon s-yellow"></div><div><div class="status-name">STREAM PROOF</div><div class="status-val" style="color:var(--yellow)">TEST EDILIYOR</div></div></div>
+    <div class="status-item"><div class="status-icon s-green"></div><div><div class="status-name">SUNUCU</div><div class="status-val" style="color:var(--green)">ONLINE</div></div></div>
+    <div class="status-item"><div class="status-icon s-green"></div><div><div class="status-name">SON GUNCELLEME</div><div class="status-val">Bugun</div></div></div>
+    <div class="status-item"><div class="status-icon s-red"></div><div><div class="status-name">KERNEL MODE</div><div class="status-val" style="color:var(--red)">GEREKLI</div></div></div>
+  </div>
+
+  <div class="section-header">
+    <div class="section-title">MODULLER</div>
+    <div class="section-line"></div>
+  </div>
+
+  <!-- FULL CHEATS (members) -->
+  <div id="cheats-full" class="cheats-grid">
+    <div class="cheat-card">
+      <div class="cheat-name">AIMBOT PRO</div>
+      <div class="cheat-desc">Hassas hedefleme sistemi. FOV ve smooth ayarlanabilir. Kemik onceligi secileblir.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span><span class="tag tag-red">KERNEL</span><span class="tag tag-yellow">v3.1.2</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.10</span><button class="btn-inject" onclick="openInject('AIMBOT PRO')">YUKLE</button></div>
+    </div>
+    <div class="cheat-card">
+      <div class="cheat-name">ESP WALLHACK</div>
+      <div class="cheat-desc">Dusman konumu, saglik, silah ve mesafe bilgisi. Duvardan gorme + 2D radar.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span><span class="tag tag-green">SAFE</span><span class="tag tag-yellow">v2.8.4</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.09</span><button class="btn-inject" onclick="openInject('ESP WALLHACK')">YUKLE</button></div>
+    </div>
+    <div class="cheat-card">
+      <div class="cheat-name">TRIGGERBOT</div>
+      <div class="cheat-desc">Dusman crosshair'e girdiginde otomatik ates. Gecikme ayari mevcut.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span><span class="tag tag-yellow">v1.5.0</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.08</span><button class="btn-inject" onclick="openInject('TRIGGERBOT')">YUKLE</button></div>
+    </div>
+    <div class="cheat-card">
+      <div class="cheat-name">NO RECOIL</div>
+      <div class="cheat-desc">Tum silahlar icin geri tepme duzeltme scripti. Hassas tuning secenekleri.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span><span class="tag tag-green">LITE</span><span class="tag tag-yellow">v4.2.1</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.07</span><button class="btn-inject" onclick="openInject('NO RECOIL')">YUKLE</button></div>
+    </div>
+    <div class="cheat-card locked-card">
+      <div class="cheat-name">RAPID FIRE</div>
+      <div class="cheat-desc">Ates hizi artirma modulu. Anti-detect algoritmasi ile guvenli kullanim.</div>
+      <div class="cheat-tags"><span class="tag tag-red">RISKY</span><span class="tag tag-yellow">v1.0.3</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.11.30</span><button class="btn-inject locked" onclick="showNotif('Bu modul kilitli!','error')">KILITLI</button></div>
+    </div>
+    <div class="cheat-card">
+      <div class="cheat-name">FULL PACKAGE</div>
+      <div class="cheat-desc">Tum moduller tek pakette. Merkezi ayar paneli ile kolay yapilandirma.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span><span class="tag tag-red">PREMIUM</span><span class="tag tag-yellow">v5.0.0</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.10</span><button class="btn-inject" onclick="openInject('FULL PACKAGE')">YUKLE</button></div>
+    </div>
+  </div>
+
+  <!-- GUEST CHEATS (limited) -->
+  <div id="cheats-guest" class="cheats-grid hidden">
+    <div class="cheat-card">
+      <div class="cheat-name">NO RECOIL LITE</div>
+      <div class="cheat-desc">Misafir erisim — temel geri tepme duzeltme. Sinirli konfigurасyon.</div>
+      <div class="cheat-tags"><span class="tag tag-yellow">MISAFIR</span><span class="tag tag-green">LITE</span><span class="tag tag-yellow">v4.2.1</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.07</span><button class="btn-inject" onclick="openInject('NO RECOIL LITE')">YUKLE</button></div>
+    </div>
+    <div class="cheat-card guest-locked">
+      <div class="cheat-name">AIMBOT PRO</div>
+      <div class="cheat-desc">Hassas hedefleme sistemi. Uyelik gerektirir.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.10</span><button class="btn-inject locked">KILITLI</button></div>
+    </div>
+    <div class="cheat-card guest-locked">
+      <div class="cheat-name">ESP WALLHACK</div>
+      <div class="cheat-desc">Dusman konumu ve mesafe bilgisi. Uyelik gerektirir.</div>
+      <div class="cheat-tags"><span class="tag tag-green">UNDETECTED</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.09</span><button class="btn-inject locked">KILITLI</button></div>
+    </div>
+    <div class="cheat-card guest-locked">
+      <div class="cheat-name">FULL PACKAGE</div>
+      <div class="cheat-desc">Tum moduller. Premium uyelik gerektirir.</div>
+      <div class="cheat-tags"><span class="tag tag-red">PREMIUM</span></div>
+      <div class="cheat-footer"><span class="cheat-version">BUILD: 2024.12.10</span><button class="btn-inject locked">KILITLI</button></div>
+    </div>
+  </div>
+
+</section>
+
+<!-- ===== ADMIN SECTION ===== -->
+<section id="admin-section" class="hidden">
+  <div class="admin-banner">
+    <span>&#128308; ADMIN PANELI — Tum sistem kontrolleri aktif. Degisiklikler aninda uygulanir.</span>
+    <span style="color:var(--muted)">admin@valo.tr</span>
+  </div>
+
+  <div class="admin-tabs">
+    <button class="admin-tab active" onclick="switchAdminTab('overview')">GENEL BAKIS</button>
+    <button class="admin-tab" onclick="switchAdminTab('users')">KULLANICILAR</button>
+    <button class="admin-tab" onclick="switchAdminTab('modules')">MODULLER</button>
+    <button class="admin-tab" onclick="switchAdminTab('logs')">SISTEM KAYITLARI</button>
+  </div>
+
+  <!-- OVERVIEW -->
+  <div class="admin-pane active" id="pane-overview">
+    <div class="stats-row">
+      <div class="stat-card c-green"><div class="stat-label">// TOPLAM KULLANICI</div><div class="stat-val green" id="stat-total">0</div></div>
+      <div class="stat-card c-green"><div class="stat-label">// AKTIF LISANS</div><div class="stat-val green" id="stat-active">0</div></div>
+      <div class="stat-card c-red"><div class="stat-label">// PASIF LISANS</div><div class="stat-val red" id="stat-inactive">0</div></div>
+      <div class="stat-card c-yellow"><div class="stat-label">// SUNUCU DURUMU</div><div class="stat-val yellow">ONLINE</div></div>
+    </div>
+    <div class="action-grid">
+      <div class="action-card">
+        <div class="action-title">// HIZLI ISLEMLER</div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <button class="btn-primary" style="font-size:0.72rem;letter-spacing:2px" onclick="switchAdminTab('users')">KULLANICI YONETIMI</button>
+          <button class="btn-primary" style="background:linear-gradient(135deg,var(--red-dark),var(--red));font-size:0.72rem;letter-spacing:2px" onclick="switchAdminTab('modules')">MODUL KONTROLU</button>
+          <button class="btn-primary" style="background:linear-gradient(135deg,#5a3a00,var(--yellow));font-size:0.72rem;letter-spacing:2px;color:#000" onclick="window._loadAdminData&&window._loadAdminData()">ISTATISTIKLERI YENILE</button>
+        </div>
+      </div>
+      <div class="action-card">
+        <div class="action-title">// SUNUCU AYARLARI</div>
+        <div class="input-group">
+          <label class="input-label">LOADER SURUMU</label>
+          <input class="input-field" id="admin-version" value="2.4.1">
+        </div>
+        <div class="input-group">
+          <label class="input-label">BAKIM MODU</label>
+          <select class="input-field" id="admin-maintenance">
+            <option value="off">KAPALI</option>
+            <option value="on">ACIK</option>
+          </select>
+        </div>
+        <button class="btn-primary" style="margin-top:6px;font-size:0.72rem;letter-spacing:2px" onclick="saveServerSettings()">KAYDET</button>
+      </div>
+      <div class="action-card">
+        <div class="action-title">// HIZLI ISTATISTIK</div>
+        <div style="font-family:'Share Tech Mono',monospace;font-size:0.7rem;color:var(--muted);line-height:2.2">
+          <div>Aktif Oturum: <span style="color:var(--green)">1</span></div>
+          <div>Son Giris: <span style="color:var(--green)">admin@valo.tr</span></div>
+          <div>Sistem Suresi: <span style="color:var(--green)" id="uptime-display">00:00:00</span></div>
+          <div>Bypass Durumu: <span style="color:var(--green)">AKTIF</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- USERS -->
+  <div class="admin-pane" id="pane-users">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+      <div style="font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--muted)">// KAYITLI KULLANICILAR</div>
+      <div style="display:flex;gap:10px">
+        <button class="tbl-btn green" onclick="window._loadAdminData&&window._loadAdminData()">YENILE</button>
+        <button class="tbl-btn yellow" onclick="document.getElementById('adduser-modal').classList.add('show')">+ YENI KULLANICI</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr>
+          <th>// E-POSTA</th><th>// LISANS</th><th>// BITIS</th>
+          <th>// DURUM</th><th>// HWID</th><th>// ISLEMLER</th>
+        </tr></thead>
+        <tbody id="admin-users-table">
+          <tr><td colspan="6" style="color:var(--muted);font-family:Share Tech Mono,monospace;font-size:0.75rem;padding:20px;text-align:center;">// Firebase baglantiyi yapilandirin...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- MODULES -->
+  <div class="admin-pane" id="pane-modules">
+    <div style="font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--muted);margin-bottom:16px">// MODUL DURUMU VE BYPASS KONTROL</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-bottom:24px">
+      <div class="action-card">
+        <div class="action-title">// MODUL AKTIF/PASIF</div>
+        <div class="cheat-status-list">
+          <div class="cheat-status-row"><span class="cheat-status-name">AIMBOT PRO</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-AIMBOT">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleModule(this,'AIMBOT')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">ESP WALLHACK</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-ESP">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleModule(this,'ESP')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">TRIGGERBOT</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-TRIGGER">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleModule(this,'TRIGGER')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">NO RECOIL</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-RECOIL">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleModule(this,'RECOIL')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">RAPID FIRE</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--red);margin-right:6px" id="lbl-RAPID">PASIF</span><label class="toggle-switch"><input type="checkbox" onchange="toggleModule(this,'RAPID')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">FULL PACKAGE</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-FULL">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleModule(this,'FULL')"><span class="slider"></span></label></div></div>
+        </div>
+      </div>
+      <div class="action-card">
+        <div class="action-title">// BYPASS DURUMU</div>
+        <div class="cheat-status-list">
+          <div class="cheat-status-row"><span class="cheat-status-name">VANGUARD BYPASS</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-VANGUARD">OK</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleBypass(this,'VANGUARD')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">KERNEL DRIVER</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-KERNEL">LOADED</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleBypass(this,'KERNEL')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">STREAM PROOF</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--yellow);margin-right:6px" id="lbl-STREAM">TEST</span><label class="toggle-switch"><input type="checkbox" onchange="toggleBypass(this,'STREAM')"><span class="slider"></span></label></div></div>
+          <div class="cheat-status-row"><span class="cheat-status-name">HWID SPOOFER</span><div class="cheat-status-controls"><span style="font-family:'Share Tech Mono',monospace;font-size:0.65rem;color:var(--green);margin-right:6px" id="lbl-HWID">AKTIF</span><label class="toggle-switch"><input type="checkbox" checked onchange="toggleBypass(this,'HWID')"><span class="slider"></span></label></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="action-card" style="max-width:400px">
+      <div class="action-title">// ACIL KAPATMA</div>
+      <div style="font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--muted);margin-bottom:14px;line-height:1.7">Tum aktif modulleri aninda devre disi birakir. Bu islem geri alinamaz.</div>
+      <button class="btn-primary" style="background:linear-gradient(135deg,var(--red-dark),var(--red));letter-spacing:2px;font-size:0.75rem" onclick="emergencyShutdown()">&#128308; TUMUNU KAPAT</button>
+    </div>
+  </div>
+
+  <!-- LOGS -->
+  <div class="admin-pane" id="pane-logs">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <div style="font-family:'Share Tech Mono',monospace;font-size:0.72rem;color:var(--muted)">// SISTEM KAYITLARI</div>
+      <div style="display:flex;gap:8px">
+        <button class="tbl-btn green" onclick="generateLogs()">YENILE</button>
+        <button class="tbl-btn red" onclick="document.getElementById('sys-log').innerHTML=''">TEMIZLE</button>
+      </div>
+    </div>
+    <div class="sys-log" id="sys-log"></div>
+  </div>
+
+</section>
+</div><!-- /wrapper -->
+
+<!-- ===== INJECT MODAL ===== -->
+<div class="modal-overlay" id="inject-modal">
+  <div class="modal">
+    <button class="modal-close" onclick="closeInject()">&#10005;</button>
+    <div class="modal-title" id="modal-title">MODUL</div>
+    <div class="modal-sub">// MODUL YUKLEME PROTOKOLU BASLATILIYOR</div>
+    <div class="prog-wrap"><div class="prog-bar" id="prog-bar"></div></div>
+    <div class="prog-txt" id="prog-txt">0%</div>
+    <div class="modal-log" id="modal-log"></div>
+    <button class="btn-primary" id="inject-btn" onclick="startInject()">YUKLEMEYE BASLA</button>
+  </div>
+</div>
+
+<!-- ===== EDIT USER MODAL ===== -->
+<div class="modal-overlay" id="edit-modal">
+  <div class="modal" style="border-color:var(--red)">
+    <button class="modal-close" onclick="document.getElementById('edit-modal').classList.remove('show')">&#10005;</button>
+    <div class="modal-title" style="color:var(--red)">KULLANICI DUZENLE</div>
+    <div class="modal-sub">// KULLANICI BILGILERINI GUNCELLE</div>
+    <input type="hidden" id="edit-uid">
+    <div class="input-group"><label class="input-label">// LISANS ANAHTARI</label><input class="input-field" id="edit-key" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+    <div class="input-group"><label class="input-label">// BITIS TARIHI</label><input class="input-field" id="edit-expiry" placeholder="2025-01-01"></div>
+    <div class="input-group"><label class="input-label">// HWID</label><input class="input-field" id="edit-hwid" placeholder="HWID kodu"></div>
+    <div class="input-group"><label class="input-label">// DURUM</label><select class="input-field" id="edit-status"><option value="active">AKTIF</option><option value="inactive">PASIF</option></select></div>
+    <button class="btn-primary" style="background:linear-gradient(135deg,var(--red-dark),var(--red));color:#fff" onclick="saveEditUser()">GUNCELLE</button>
+  </div>
+</div>
+
+<!-- ===== ADD USER MODAL ===== -->
+<div class="modal-overlay" id="adduser-modal">
+  <div class="modal" style="border-color:var(--yellow)">
+    <button class="modal-close" onclick="document.getElementById('adduser-modal').classList.remove('show')">&#10005;</button>
+    <div class="modal-title" style="color:var(--yellow)">YENI KULLANICI</div>
+    <div class="modal-sub">// MANUEL KULLANICI KAYDI</div>
+    <div class="input-group"><label class="input-label">// E-POSTA</label><input class="input-field" id="add-email" placeholder="kullanici@example.com"></div>
+    <div class="input-group"><label class="input-label">// SIFRE</label><input class="input-field" type="password" id="add-pass" placeholder="En az 6 karakter"></div>
+    <div class="input-group"><label class="input-label">// LISANS ANAHTARI</label><input class="input-field" id="add-key" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+    <div class="input-group"><label class="input-label">// BITIS TARIHI</label><input class="input-field" id="add-expiry" placeholder="2025-12-31"></div>
+    <button class="btn-primary" style="background:linear-gradient(135deg,#5a3a00,var(--yellow));color:#000" onclick="addUserByAdmin()">KULLANICI OLUSTUR</button>
+  </div>
+</div>
+
+<div class="notif" id="notif"></div>
+
+<script>
+  let currentCheat = '';
+  let injectInterval = null;
+  window._guestMode = false;
+
+  // ===== SHOW/HIDE SECTIONS =====
+  function showAuth() {
+    document.getElementById('auth-section').classList.remove('hidden');
+    document.getElementById('dashboard-section').classList.add('hidden');
+    document.getElementById('admin-section').classList.add('hidden');
+    document.getElementById('nav-right').style.display = 'none';
+    window._guestMode = false;
+    window._isGuest = false;
+  }
+
+  function showDashboard(user, isAdmin) {
+    document.getElementById('auth-section').classList.add('hidden');
+    document.getElementById('nav-right').style.display = 'flex';
+    if(isAdmin) {
+      document.getElementById('dashboard-section').classList.add('hidden');
+      document.getElementById('admin-section').classList.remove('hidden');
+      document.getElementById('nav-email').textContent = user.email;
+      document.getElementById('nav-badge').textContent = 'ADMIN';
+      document.getElementById('nav-badge').className = 'nav-badge admin';
+      generateLogs();
+      startUptime();
+    } else {
+      document.getElementById('admin-section').classList.add('hidden');
+      document.getElementById('dashboard-section').classList.remove('hidden');
+      document.getElementById('user-email').textContent = user.email;
+      document.getElementById('nav-email').textContent = user.email;
+      if(window._isGuest) {
+        document.getElementById('nav-badge').textContent = 'MISAFIR';
+        document.getElementById('nav-badge').className = 'nav-badge guest';
+        document.getElementById('guest-banner').classList.remove('hidden');
+        document.getElementById('cheats-full').classList.add('hidden');
+        document.getElementById('cheats-guest').classList.remove('hidden');
+        document.getElementById('user-key').textContent = 'MISAFIR';
+        document.getElementById('user-expiry').textContent = '—';
+        document.getElementById('user-hwid').textContent = '—';
+        document.getElementById('status-badge').textContent = 'MISAFIR';
+        document.getElementById('status-badge').className = 'status-badge guest-badge';
+      } else {
+        document.getElementById('nav-badge').textContent = 'USER';
+        document.getElementById('nav-badge').className = 'nav-badge user';
+        document.getElementById('guest-banner').classList.add('hidden');
+        document.getElementById('cheats-full').classList.remove('hidden');
+        document.getElementById('cheats-guest').classList.add('hidden');
+      }
+    }
+  }
+
+  // ===== AUTH =====
+  function switchTab(tab) {
+    document.getElementById('form-login').style.display = tab==='login'?'block':'none';
+    document.getElementById('form-register').style.display = tab==='register'?'block':'none';
+    document.getElementById('tab-login').className = 'tab-btn'+(tab==='login'?' active':'');
+    document.getElementById('tab-register').className = 'tab-btn'+(tab==='register'?' active':'');
+    document.getElementById('auth-error').style.display = 'none';
+  }
+
+  function showError(msg) {
+    const el = document.getElementById('auth-error');
+    el.textContent = msg; el.style.display = 'block';
+  }
+
+  async function handleLogin() {
+    const email = document.getElementById('login-email').value.trim();
+    const pass = document.getElementById('login-pass').value;
+    if(!email||!pass) return showError('// E-posta ve sifre gerekli');
+    if(!window._firebaseReady) return showError('// Firebase yapilandirmasi eksik — API key girilmemis');
+    try {
+      const { signInWithEmailAndPassword } = window._fbFns;
+      await signInWithEmailAndPassword(window._fbAuth, email, pass);
+      showNotif('Giris basarili!', 'success');
+    } catch(e) {
+      const msgs = {
+        'auth/user-not-found':'// Kullanici bulunamadi',
+        'auth/wrong-password':'// Hatali sifre',
+        'auth/invalid-email':'// Gecersiz e-posta',
+        'auth/invalid-credential':'// Gecersiz kimlik bilgileri',
+        'auth/network-request-failed':'// Firebase yapilandirmasi eksik'
+      };
+      showError(msgs[e.code]||'// Hata: '+e.message);
+    }
+  }
+
+  async function handleRegister() {
+    const email = document.getElementById('reg-email').value.trim();
+    const pass = document.getElementById('reg-pass').value;
+    const key = document.getElementById('reg-key').value.trim();
+    if(!email||!pass||!key) return showError('// Tum alanlari doldurun');
+    if(pass.length<6) return showError('// Sifre en az 6 karakter olmali');
+    if(!window._firebaseReady) return showError('// Firebase yapilandirmasi eksik');
+    try {
+      const { createUserWithEmailAndPassword, doc, setDoc } = window._fbFns;
+      const cred = await createUserWithEmailAndPassword(window._fbAuth, email, pass);
+      await setDoc(doc(window._fbDb,"users",cred.user.uid), {
+        email, licenseKey:key, status:'inactive',
+        expiry:'Dogrulama Bekleniyor', hwid:'Kayitli Degil',
+        createdAt: new Date().toISOString()
+      });
+      showNotif('Hesap olusturuldu!', 'success');
+    } catch(e) {
+      const msgs = {
+        'auth/email-already-in-use':'// Bu e-posta zaten kayitli',
+        'auth/invalid-email':'// Gecersiz e-posta',
+        'auth/network-request-failed':'// Firebase yapilandirmasi eksik'
+      };
+      showError(msgs[e.code]||'// Hata: '+e.message);
+    }
+  }
+
+  function handleGuestLogin() {
+    window._guestMode = true;
+    window._isGuest = true;
+    window._isAdmin = false;
+    showDashboard({ email: 'MISAFIR' }, false);
+    showNotif('Misafir olarak giris yapildi (sinirli erisim)', 'warn');
+  }
+
+  async function handleLogout() {
+    if(window._isGuest) {
+      window._guestMode = false; window._isGuest = false;
+      showAuth(); return;
+    }
+    if(window._firebaseReady) {
+      const { signOut } = window._fbFns;
+      await signOut(window._fbAuth);
+    }
+    showAuth();
+    showNotif('Cikis yapildi', 'success');
+  }
+
+  // ===== ADMIN TABS =====
+  function switchAdminTab(name) {
+    const names = ['overview','users','modules','logs'];
+    document.querySelectorAll('.admin-tab').forEach((t,i) => t.classList.toggle('active', names[i]===name));
+    document.querySelectorAll('.admin-pane').forEach(p => p.classList.remove('active'));
+    const pane = document.getElementById('pane-'+name);
+    if(pane) pane.classList.add('active');
+  }
+
+  function saveServerSettings() {
+    const ver = document.getElementById('admin-version').value;
+    const maint = document.getElementById('admin-maintenance').value;
+    showNotif('Sunucu ayarlari kaydedildi: v'+ver+' | Bakim: '+maint, 'success');
+    addSysLog('SUNUCU AYARLARI GUNCELLENDI: v'+ver, 'y');
+  }
+
+  function toggleModule(el, name) {
+    const lbl = document.getElementById('lbl-'+name);
+    if(lbl) { lbl.textContent = el.checked?'AKTIF':'PASIF'; lbl.style.color = el.checked?'var(--green)':'var(--red)'; }
+    showNotif(name+' modulu '+(el.checked?'aktiflestirildi':'devre disi birakild'), el.checked?'success':'warn');
+    addSysLog('MODUL '+(el.checked?'AKTIF':'PASIF')+': '+name, el.checked?'g':'r');
+  }
+
+  function toggleBypass(el, name) {
+    const lbl = document.getElementById('lbl-'+name);
+    if(lbl) { lbl.textContent = el.checked?'AKTIF':'KAPALI'; lbl.style.color = el.checked?'var(--green)':'var(--red)'; }
+    showNotif(name+' bypass '+(el.checked?'aktif':'kapali'), el.checked?'success':'warn');
+  }
+
+  function emergencyShutdown() {
+    if(!confirm('TUM MODULLER KAPATILACAK! Emin misiniz?')) return;
+    document.querySelectorAll('#pane-modules input[type=checkbox]').forEach(cb => {
+      cb.checked = false; cb.dispatchEvent(new Event('change'));
+    });
+    showNotif('ACIL KAPATMA — Tum moduller kapatildi!', 'error');
+    addSysLog('!!! EMERGENCY SHUTDOWN — TUM MODULLER DEVRE DISI !!!', 'r');
+  }
+
+  async function addUserByAdmin() {
+    const email = document.getElementById('add-email').value.trim();
+    const pass = document.getElementById('add-pass').value;
+    const key = document.getElementById('add-key').value.trim();
+    const expiry = document.getElementById('add-expiry').value.trim();
+    if(!email||!pass) return showNotif('E-posta ve sifre gerekli','error');
+    if(!window._firebaseReady) return showNotif('Firebase baglantisi gerekli','error');
+    try {
+      const { createUserWithEmailAndPassword, doc, setDoc } = window._fbFns;
+      const cred = await createUserWithEmailAndPassword(window._fbAuth, email, pass);
+      await setDoc(doc(window._fbDb,"users",cred.user.uid), {
+        email, licenseKey:key||'N/A', status:'active',
+        expiry:expiry||'N/A', hwid:'Kayitli Degil',
+        createdAt: new Date().toISOString()
+      });
+      document.getElementById('adduser-modal').classList.remove('show');
+      showNotif('Kullanici olusturuldu: '+email, 'success');
+      addSysLog('YENI KULLANICI OLUSTURULDU: '+email, 'g');
+      if(window._loadAdminData) window._loadAdminData();
+    } catch(e) { showNotif('Hata: '+e.message,'error'); }
+  }
+
+  // ===== UPTIME =====
+  let uptimeSeconds = 0;
+  function startUptime() {
+    setInterval(() => {
+      uptimeSeconds++;
+      const h = String(Math.floor(uptimeSeconds/3600)).padStart(2,'0');
+      const m = String(Math.floor((uptimeSeconds%3600)/60)).padStart(2,'0');
+      const s = String(uptimeSeconds%60).padStart(2,'0');
+      const el = document.getElementById('uptime-display');
+      if(el) el.textContent = h+':'+m+':'+s;
+    }, 1000);
+  }
+
+  // ===== SYSTEM LOGS =====
+  const LOG_MSGS = [
+    ['g','> Sistem baslatildi. Tum servisler aktif.'],
+    ['g','> Vanguard bypass modulu yuklendi.'],
+    ['g','> Kernel driver imzasi dogrulandi.'],
+    ['y','> Stream proof testi devam ediyor...'],
+    ['g','> Kullanici oturumu acildi: admin@valo.tr'],
+    ['g','> Modul guncelleme kontrolu tamamlandi.'],
+    ['r','> UYARI: Rapid Fire modulu yuksek risk algilandi.'],
+    ['g','> Anti-detect algoritmasi guncellendi.'],
+    ['y','> Yeni kullanici kaydi bekleniyor.'],
+    ['g','> Lisans dogrulama servisi aktif.'],
+    ['g','> HWID veritabani senkronize edildi.'],
+    ['r','> UYARI: 2 gecersiz giris denemesi.'],
+    ['g','> Otomatik yedekleme tamamlandi.'],
+    ['y','> Bellek haritasi guncelleniyor...'],
+    ['g','> Tum sistemler normal calisiyor.'],
+  ];
+  function generateLogs() {
+    const log = document.getElementById('sys-log');
+    if(!log) return;
+    const shuffled = [...LOG_MSGS].sort(()=>Math.random()-0.5).slice(0,10);
+    shuffled.forEach((l,i) => {
+      setTimeout(()=>{
+        const d = document.createElement('div');
+        d.className = 'log-l '+l[0];
+        d.textContent = '['+new Date().toTimeString().slice(0,8)+'] '+l[1];
+        log.appendChild(d); log.scrollTop = log.scrollHeight;
+      }, i*90);
+    });
+  }
+  function addSysLog(msg, type='g') {
+    const log = document.getElementById('sys-log');
+    if(!log) return;
+    const d = document.createElement('div');
+    d.className = 'log-l '+type;
+    d.textContent = '['+new Date().toTimeString().slice(0,8)+'] > '+msg;
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+  }
+
+  // ===== INJECT MODAL =====
+  const INJECT_STEPS = [
+    '> Surec baslatiliyor...',
+    '> Kernel erisimi kontrol ediliyor...',
+    '> Anti-cheat bypass protokolu yukleniyor...',
+    '> Vanguard imzasi maskeleniyor...',
+    '> Bellek haritasi olusturuluyor...',
+    '> Modul dogrulanıyor...',
+    '> DLL enjekte ediliyor...',
+    '> Hook sistemi aktive ediliyor...',
+    '> Ayarlar yukleniyor...',
+    '> Tamamlandi — Iyi oyunlar!'
+  ];
+  function openInject(name) {
+    currentCheat = name;
+    document.getElementById('modal-title').textContent = name;
+    document.getElementById('modal-log').innerHTML = '';
+    document.getElementById('prog-bar').style.width = '0%';
+    document.getElementById('prog-txt').textContent = '0%';
+    document.getElementById('inject-btn').style.display = 'block';
+    document.getElementById('inject-btn').textContent = 'YUKLEMEYE BASLA';
+    document.getElementById('inject-modal').classList.add('show');
+  }
+  function closeInject() {
+    document.getElementById('inject-modal').classList.remove('show');
+    clearInterval(injectInterval);
+  }
+  function startInject() {
+    document.getElementById('inject-btn').style.display = 'none';
+    const log = document.getElementById('modal-log');
+    const bar = document.getElementById('prog-bar');
+    const txt = document.getElementById('prog-txt');
+    let step = 0;
+    injectInterval = setInterval(() => {
+      if(step < INJECT_STEPS.length) {
+        const d = document.createElement('div');
+        d.className = 'ml';
+        d.textContent = INJECT_STEPS[step]; log.appendChild(d); log.scrollTop = log.scrollHeight; step++;
+      }
+      const prog = Math.min(100, Math.round((step/INJECT_STEPS.length)*100));
+      bar.style.width = prog+'%'; txt.textContent = prog+'%';
+      if(prog>=100) {
+        clearInterval(injectInterval);
+        showNotif(currentCheat+' basariyla yuklendi!','success');
+        document.getElementById('inject-btn').textContent = 'TEKRAR YUKLE';
+        document.getElementById('inject-btn').style.display = 'block';
+      }
+    }, 340);
+  }
+
+  // ===== NOTIFICATION =====
+  function showNotif(msg, type='success') {
+    const el = document.getElementById('notif');
+    el.textContent = msg; el.className = 'notif show '+type;
+    setTimeout(()=>el.classList.remove('show'), 3600);
+  }
+
+  // Close modals on overlay click
+  ['inject-modal','edit-modal','adduser-modal'].forEach(id => {
+    document.getElementById(id).addEventListener('click', e => {
+      if(e.target.id===id) document.getElementById(id).classList.remove('show');
+    });
+  });
+</script>
+</body>
+</html>
